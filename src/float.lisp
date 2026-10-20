@@ -50,10 +50,12 @@
                          half)))
       (values (- r low-half) (+ r half) (evenp m)))))
 
-(defun %shortest-digits (x)
+(defun %shortest-digits-reference (x)
   "For a positive finite float X: (values DIGITS E10), DIGITS the shortest
    decimal digit string (no trailing zeros, at least one digit) such that
-   D.IGITS x 10^E10 reads back as X, the closest such at that length."
+   D.IGITS x 10^E10 reads back as X, the closest such at that length.  The
+   definition, in exact rationals; %SHORTEST-DIGITS computes the same answer
+   with integers and is what the writer uses (the tests compare the two)."
   (let* ((r (rational x))
          (e10 (%floor-log10 r))
          (max-n (if (typep x 'double-float) 17 9)))
@@ -69,9 +71,74 @@
               (let* ((s (princ-to-string q))
                      (end (length s)))
                 (loop while (and (> end 1) (char= (char s (1- end)) #\0)) do (decf end))
-                (return-from %shortest-digits (values (subseq s 0 end) ee))))))))
+                (return-from %shortest-digits-reference (values (subseq s 0 end) ee))))))))
     ;; Unreachable for IEEE floats (17 / 9 digits always round-trip).
     (error 'json-write-error :format-control "cannot print float ~S" :format-arguments (list x))))
+
+;;; The writer's digit generator.  The same answer as
+;;; %SHORTEST-DIGITS-REFERENCE, one digit at a time with integers only
+;;; (Steele & White / Burger & Dybvig): X = R/S units of its first digit, and
+;;; the rounding interval's two half-widths are MM below and MP above, in the
+;;; same units.  Each step multiplies R, MM and MP by 10 and takes a digit.
+;;; Where the reference rounds to the closest N-digit decimal and asks whether
+;;; it lies in the interval, this asks the same of the two candidates either
+;;; side of X.  For doubles from about 0.01 up to 2^53 every number here stays
+;;; below 2^61 -- fixnums, no bignum or rational arithmetic -- and outside that
+;;; range the same code runs on bignums.
+
+(defun %shortest-digits (x)
+  "For a positive finite float X: (values DIGITS E10), as
+   %SHORTEST-DIGITS-REFERENCE."
+  (multiple-value-bind (m k) (integer-decode-float x)
+    (let* ((p (float-digits x))
+           ;; At a power of two above the smallest normal the gap below is
+           ;; half the gap above: count in quarter-units there.
+           (boundary (and (= m (ash 1 (1- p)))
+                          (> k (nth-value 1 (integer-decode-float
+                                             (if (typep x 'double-float)
+                                                 least-positive-normalized-double-float
+                                                 least-positive-normalized-single-float))))))
+           (shift (if boundary 2 1))
+           (r (ash m shift)) (mp (if boundary 2 1)) (mm 1) (s 1)
+           (ke (- k shift))
+           ;; floor(log10 X), estimated from the binary exponent; fixed below.
+           (e10 (floor (* (+ (integer-length m) k -1) 30103) 100000)))
+      ;; X = R x 2^KE; make it R/S.
+      (if (>= ke 0)
+          (setq r (ash r ke) mp (ash mp ke) mm (ash mm ke))
+          (setq s (ash 1 (- ke))))
+      ;; Divide by 10^(E10+1), so that 1/10 <= R/S < 1.
+      (let ((j (1+ e10)))
+        (if (>= j 0)
+            (setq s (* s (expt 10 j)))
+            (let ((f (expt 10 (- j)))) (setq r (* r f) mp (* mp f) mm (* mm f)))))
+      (loop while (>= r s) do (setq s (* s 10)) (incf e10))
+      (loop while (< (* r 10) s) do (setq r (* r 10) mp (* mp 10) mm (* mm 10)) (decf e10))
+      (let ((buf (make-string 20)) (n 0) (inclusive (evenp m)))
+        (loop
+          (setq r (* r 10) mp (* mp 10) mm (* mm 10))
+          (multiple-value-bind (d rem) (floor r s)
+            (setq r rem)
+            (let* ((twice (* 2 r))
+                   ;; The closest candidate (ties to an even last digit), and
+                   ;; whether it lies in the interval.
+                   (up (or (> twice s) (and (= twice s) (oddp d))))
+                   (in (if up
+                           (if inclusive (<= (- s r) mp) (< (- s r) mp))
+                           (if inclusive (<= r mm) (< r mm)))))
+              (setf (char buf n) (code-char (+ 48 d)))
+              (incf n)
+              (when in
+                (when up
+                  ;; Add one at the last digit, carrying through nines.
+                  (let ((i (1- n)))
+                    (loop while (and (>= i 0) (char= (char buf i) #\9)) do
+                      (setf (char buf i) #\0) (decf i))
+                    (if (< i 0)
+                        (return-from %shortest-digits (values "1" (1+ e10)))
+                        (setf (char buf i) (code-char (1+ (char-code (char buf i))))))))
+                (loop while (and (> n 1) (char= (char buf (1- n)) #\0)) do (decf n))
+                (return-from %shortest-digits (values (subseq buf 0 n) e10))))))))))
 
 (defun %float-text (x)
   "X (a float) as jzon writes it: plain decimal when its decimal exponent is in
@@ -111,6 +178,12 @@
         ;; M x 2^E is exactly representable; get there from a normal double.
         (* (scale-float (float m 1d0) (+ e 1074)) least-positive-double-float))))
 
+(defparameter +exact-powers-of-ten+
+  (let ((v (make-array 23)))
+    ;; 10^i = 5^i x 2^i, and 5^22 < 2^53: every entry is an exact double.
+    (dotimes (i 23 v) (setf (svref v i) (scale-float (float (expt 5 i) 1d0) i))))
+  "10^0 .. 10^22 as doubles, all exact.")
+
 (defun %decimal-double (negative mantissa ndigits exponent)
   "MANTISSA x 10^EXPONENT as a correctly rounded double, negated when NEGATIVE,
    or :OVERFLOW when it is out of range.  jzon's range rules: a value up to one
@@ -121,6 +194,14 @@
   (let ((mag (+ ndigits exponent)))
     (cond
       ((zerop mantissa) (if negative -0d0 0d0))
+      ((and (< mantissa #.(expt 2 53)) (<= -22 exponent 22))
+       ;; Clinger's fast path: the mantissa and 10^|EXPONENT| are both exact
+       ;; doubles, so one IEEE multiply or divide is the correctly rounded
+       ;; answer.
+       (let* ((m (float mantissa 1d0))
+              (p (svref +exact-powers-of-ten+ (abs exponent)))
+              (d (if (minusp exponent) (/ m p) (* m p))))
+         (if negative (- d) d)))
       ((or (> mag 310) (< mag -330)) :overflow)
       (t
        (let ((r (* mantissa (%expt10 exponent))))
