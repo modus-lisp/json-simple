@@ -57,12 +57,17 @@ Object keys follow jzon's coercion: symbols are downcased unless they contain lo
 
 `test/bench.lisp` runs both libraries on a 3.7 KB message shaped like an LLM chat request: model, temperature, 12 messages and 8 tool schemas.
 
-| per message        | SBCL      | modus      |
-|--------------------|-----------|------------|
-| jzon stringify     | 0.072 ms  | 17.9 ms    |
-| json-simple stringify| 0.034 ms  | **1.4 ms** |
-| jzon parse         | 0.051 ms  | 2.5 ms     |
-| json-simple parse    | 0.041 ms  | **1.25 ms**|
+| per message           | SBCL      | modus      |
+|-----------------------|-----------|------------|
+| jzon stringify        | 0.072 ms  | 8.7 ms     |
+| json-simple stringify | 0.023 ms  | **0.20 ms**|
+| jzon parse            | 0.053 ms  | 0.85 ms    |
+| json-simple parse     | 0.030 ms  | **0.17 ms**|
+
+What keeps it fast on modus, where some operations cost far more than on SBCL:
+- **Writing:** output goes into a string buffer and reaches the stream in one `write-string` per 4 KB, not a `write-char` per character.
+- **Parsing:** plain global functions passing the position, not closures over a mutated variable; strings copied by a loop, not `subseq`.
+- **Numbers:** floats are printed by integer digit generation and read by Clinger's fast path, with exact rational arithmetic only as the fallback for long or extreme numbers.
 
 ## Compatibility with jzon
 

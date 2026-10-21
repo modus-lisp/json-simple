@@ -27,7 +27,7 @@
 ;;; copies are worth avoiding.
 
 (defun %make-sink (stream)
-  (vector (make-string (if stream 4096 256)) 0 stream nil))
+  (vector (make-string (if stream 4096 64)) 0 stream nil))
 
 (defun %sink-room (sink k)
   "Make room for K more characters in SINK's buffer; return the buffer."
