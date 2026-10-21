@@ -144,24 +144,7 @@
   "X (a float) as jzon writes it: plain decimal when its decimal exponent is in
    [-3, 7) -- 100.0, 0.0012 -- otherwise d.ddde<exp> -- 1.0e7, 2.5e-10.  Zero
    is 0.0 or -0.0."
-  (let ((neg (minusp (float-sign x))))
-    (if (zerop x)
-        (if neg "-0.0" "0.0")
-        (multiple-value-bind (d e) (%shortest-digits (abs x))
-          (let ((n (length d)))
-            (concatenate
-             'string
-             (if neg "-" "")
-             (cond
-               ((and (>= e 0) (< e 7))
-                (if (> n (1+ e))
-                    (concatenate 'string (subseq d 0 (1+ e)) "." (subseq d (1+ e)))
-                    (concatenate 'string d (make-string (- (1+ e) n) :initial-element #\0) ".0")))
-               ((and (< e 0) (>= e -3))
-                (concatenate 'string "0." (make-string (- (- e) 1) :initial-element #\0) d))
-               (t
-                (concatenate 'string (subseq d 0 1) "." (if (> n 1) (subseq d 1) "0")
-                             "e" (princ-to-string e))))))))))
+  (let ((sink (%make-sink nil))) (%sink-float x sink) (%sink-finish sink)))
 
 (defun %rational-double (r)
   "The double nearest the positive rational R (below the largest double), ties
