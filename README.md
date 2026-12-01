@@ -77,7 +77,15 @@ What keeps it fast on modus, where some operations cost far more than on SBCL:
 - **Random value trees:** 3,000, compact and pretty, stringify identically, and jzon's text parses back to equal values.
 - **Number edge cases:** range limits, `-0`, leading zeros.
 
-Run it on SBCL with `./run-tests.sh`.
+Run it with `bin/test` (about two seconds once compiled; Quicklisp supplies jzon):
+
+```sh
+bin/test
+# json-simple: every test passed
+```
+
+`bin/test` is a Lisp file that runs on `$LISP` (default `sbcl`): `LISP=modus bin/test`.
+`test/bench.lisp` is the speed comparison above, run by hand.
 
 Known differences:
 - **Surrogate pairs above U+1FFFF:** jzon combines a `\uD8xx\uDCxx` pair with `logior` instead of `+`. Planes 2–16 come out 0x10000 short, so `"\uDBFF\uDFFF"` reads as U+FFFFF. json-simple decodes these correctly; the oracle checks those two suite files against the right answer.

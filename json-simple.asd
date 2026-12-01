@@ -13,11 +13,18 @@ Also the NIP-01 canonical string escaper Nostr event ids need."
   :serial t
   :components ((:module "src" :serial t
                 :components ((:file "package") (:file "float")
-                             (:file "parse") (:file "write")))))
+                             (:file "parse") (:file "write"))))
+  :in-order-to ((test-op (test-op "json-simple/test"))))
 
 (asdf:defsystem :json-simple/test
   :description "Differential tests against com.inuoe.jzon: JSONTestSuite, random
 values both ways, and floats."
   :depends-on ("json-simple" "com.inuoe.jzon")
   :serial t
-  :components ((:module "test" :serial t :components ((:file "oracle")))))
+  :components ((:module "test" :serial t :components ((:file "oracle"))))
+  ;; RUN returns the failure count; test-op ignores what PERFORM returns, so a
+  ;; nonzero count has to become an error here or the suite passes regardless.
+  :perform (test-op (o c)
+             (let ((failures (uiop:symbol-call :json-simple-test :run)))
+               (unless (eql failures 0)
+                 (error "json-simple: ~d oracle failures" failures)))))
